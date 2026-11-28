@@ -116,13 +116,14 @@ PROJBASE = $(call lc,$(PROJBASE_TMP))
 BUILD = $(BUILD_DIR)/$(PROJBASE)
 PROJECT = $(PROJECT_DIR)/$(PROJBASE)
 
-# -mrelax (with --relax at link): jsr/mov.l -> bsr/shorter forms where the target is in range, ~140 bytes.
+# No -mrelax / --relax (removed 2026-11-28): GNU ld's SH relaxation shrank code after the switch tables' .word offsets were fixed,
+# so cmd_loop's braf table sent every command but 01 into the middle of the wrong code (TCU K-Line read answered 7F 03 00).
 # -fno-builtin: memcpy/memset/memcmp are the tiny ones in minimem.c, never inlined into calls to themselves.
-CFLAGS = $(CPU) $(DBGFLAGS) $(OPT) -mrelax -fno-builtin -fomit-frame-pointer -std=gnu99 -Wall -Wextra -Wstrict-prototypes \
+CFLAGS = $(CPU) $(DBGFLAGS) $(OPT) -fno-builtin -fomit-frame-pointer -std=gnu99 -Wall -Wextra -Wstrict-prototypes \
 	-fstack-usage -fverbose-asm -Wa,-ahlms=$(<:.c=.lst) $(KFLAGS) $(E_CFLAGS)
 CFLAGS += -Wno-maybe-uninitialized -Wno-unused-function
 
-LDFLAGS = $(CPU) -nostartfiles -T$(LDSCRIPT) -Wl,-Map=$(BUILD).map,--cref,--gc-sections,--relax
+LDFLAGS = $(CPU) -nostartfiles -T$(LDSCRIPT) -Wl,-Map=$(BUILD).map,--cref,--gc-sections
 
 ASFLAGS = $(CPU) $(DBGFLAGS) -nostartfiles -Wa,-amhls=$(<:.s=.lst) $(E_ASFLAGS)
 
