@@ -905,6 +905,14 @@ enum iso_prc { ISO_PRC_ERROR, ISO_PRC_NEEDMORE, ISO_PRC_DONE };
  * Note : the *msg->hi, ->di, ->hdrlen, ->datalen memberes must be set to 0 before parsing a new message
  */
 
+/* Back to waiting for the BE EF header of a new message. */
+static void kline_reset_parser(void)
+{
+    bufferindex = 0;
+    msgindex = 0;
+    msglength = 0;
+}
+
 enum iso_prc kline_get_message(u8 *msg, u8 newbyte)
 {
     if (bufferindex == 0)
@@ -946,6 +954,8 @@ enum iso_prc kline_get_message(u8 *msg, u8 newbyte)
                 msglength = 0;
                 return ISO_PRC_DONE;
             }
+            // bad checksum: the next byte starts a new message
+            kline_reset_parser();
             return ISO_PRC_ERROR;
         }
     }
@@ -1427,9 +1437,14 @@ void cmd_loop(void)
 #ifdef KLINE
         enum iso_prc prv;
 
-        /* in case of errors (ORER | FER | PER), reset state mach. */
+        /* in case of errors (ORER | FER | PER), or a message cut off (no byte for a while), reset state mach.
+         * The error flags must be cleared (read, then write 0): while one is set the SCI receives nothing,
+         * and this branch would be taken on every pass. A byte at another baud rate (e.g. the 02 bootloader's
+         * 4D FF B4 at 9600) gives a framing error. */
         if (NPK_SCI.SSR.BYTE & 0x38 || cmd_loop_counter > 0xa00000)
         {
+            NPK_SCI.SSR.BYTE &= 0xC7;	// clear ORER, FER, PER (TDRE / RDRF / TEND kept)
+            kline_reset_parser();
             cmd_loop_counter = 0;
             memset(databuffer, 0, datablocksize);
             memset(txbuf, 0, 256);
@@ -1454,6 +1469,7 @@ void cmd_loop(void)
             continue;
 
         if (prv != ISO_PRC_DONE) {
+            kline_reset_parser();
             memset(databuffer, 0, datablocksize);
             memset(txbuf, 0, 256);
             //sci_rxidle(MAX_INTERBYTE);

@@ -300,16 +300,16 @@ bool platf_flash_init(u8 *err)
 	if (DPFR_tmp == 0xFF) {
 		if (FLASH.FTDAR.BIT.TDER) {
 			*err = SID34_BADINIT_TDER;
-			goto badexit;
+			goto badexit_restore;
 		} else {
 			//DPFR still 0xFF but TDER not set ?? no clue
 			*err = SID34_BADDL_ERASE;
-			goto badexit;
+			goto badexit_restore;
 		}
 	} else if (DPFR_tmp) {
 		//DPFR changed but non-zero : keep SS and FK bits
 		*err = (DPFR_tmp & 0x06) | SID34_DPFR_BASE;
-		goto badexit;
+		goto badexit_restore;
 	}
 
 	/******** copy Write prog */
@@ -332,16 +332,16 @@ bool platf_flash_init(u8 *err)
 	if (DPFR_tmp == 0xFF) {
 		if (FLASH.FTDAR.BIT.TDER) {
 			*err = SID34_BADINIT_TDER;
-			goto badexit;
+			goto badexit_restore;
 		} else {
 			//DPFR still 0xFF but TDER not set ?? no clue
 			*err = SID34_BADDL_WRITE;
-			goto badexit;
+			goto badexit_restore;
 		}
 	} else if (DPFR_tmp) {
 		//DPFR changed but non-zero : keep SS and FK bits
 		*err = (DPFR_tmp & 0x06) | SID34_DPFR_BASE;
-		goto badexit;
+		goto badexit_restore;
 	}
 
 	/***** Restore ints + VBR ****/
@@ -365,9 +365,13 @@ bool platf_flash_init(u8 *err)
     // success!
 	return 1;
 
-badexit:
+badexit_restore:
+	/* only from the microcode copy, where interrupts and VBR were saved and changed: the earlier exits have nothing to
+	 * restore (imask_save / vbr_save not set yet), the later ones restored both already */
+	FLASH.FKEY = 0;
 	set_vbr(vbr_save);
 	imask_restore(imask_save);
+badexit:
 	return 0;
 }
 
@@ -382,12 +386,16 @@ void platf_flash_unprotect(void) {
 
 uint32_t platf_flash_eb(u32 addr) {
 	uint32_t FPFR;
-    unsigned blockno = 0;
+    // no match = no block: an address that is not a block start must not fall through to block 0 (the boot block)
+    unsigned blockno = FL_ERASEBLOCKS + 1;
 
     for (int i = 0; i < (FL_ERASEBLOCKS + 1); i++)
     {
         if (addr == fblocks[i])
+        {
             blockno = i;
+            break;
+        }
     }
 
     if (blockno > FL_ERASEBLOCKS)

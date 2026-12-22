@@ -265,12 +265,16 @@ static void ferase(unsigned blockno) {
 
 uint32_t platf_flash_eb(u32 addr) {
 	unsigned count;
-    unsigned blockno = 0;
+    // no match = no block: an address that is not a block start must not fall through to block 0 (the boot block)
+    unsigned blockno = BLK_MAX;
 
     for (int i = 0; i < (FL_ERASEBLOCKS + 1); i++)
     {
         if (addr == fblocks[i])
+        {
             blockno = i;
+            break;
+        }
     }
 
 
