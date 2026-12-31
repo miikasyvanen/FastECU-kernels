@@ -136,6 +136,17 @@ void platf_flash_unprotect(void);
  */
 uint32_t platf_flash_eb(u32 addr);
 
+/** Erase-block record. platf_flash_eb() sets flash_eb_next to the start of the block after the one it was asked to erase (as soon as
+ * the address is known to be a block start); cmd_parser keeps [flash_erased_start, flash_erased_end) as the block the last successful
+ * erase erased, and clears it (end = 0) on a refused erase and on flash enable / disable. A real write (flash enabled) is refused with
+ * PFWB_OOB unless it lies wholly inside that block: a damaged write request (for example two address bytes swapped, which the K-line
+ * 8-bit sum does not catch) can then never program a block that was not just erased. */
+extern u32 flash_eb_next;
+extern u32 flash_erased_start;
+extern u32 flash_erased_end;
+#define FLASH_WB_IN_ERASED(dest, len) \
+	((dest) >= flash_erased_start && (dest) < flash_erased_end && (len) <= flash_erased_end - (dest))
+
 /** Write block of data. len must be multiple of SIDFL_WB_DLEN
  *
  *

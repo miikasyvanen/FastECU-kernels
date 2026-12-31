@@ -88,281 +88,10 @@ void __attribute__ ((noinline)) delay(int mult) {
 	asm("1:");
 }
 
-/* The EEPROM code (about 1.4KB with the shift helper it drags in) is only built for the kernels that talk to the
- * serial EEPROM: BUILDMEM=EEPROM, i.e. -DEEPROM_SUPPORT. The flash kernels leave it out. */
+/* EEPROM builds (BUILDMEM=EEPROM, -DEEPROM_SUPPORT): commands 0x07 / 0x08, bus code in eeprom_mw.c. The flash kernels leave it out. */
 #ifdef EEPROM_SUPPORT
-typedef enum {
-	EEPSCI3_PJ2 = 2,
-	EEPSCI3_PJ3 = 3,
-	EEPSCI4_PF10 = 4,
-} EepromPort;
-
-int EEPROM_SCI = 0;
-int EEPROM_CS = 0;
-
-//#define EEP_COMMS3
-#define EEP_START_BIT     	0x04000000
-#define EEP_READ          	0x02000000
-#define EEP_WRITE_ENABLE  	0x00C00000
-#define EEP_WRITE         	0x01000000
-#define EEP_WRITE_DISABLE 	0x00000000
-
-#define SCI3_CS_PJ2			0x0004 // PJ2
-#define SCI3_CS_PJ3			0x0008 // PJ3
-#define SCI4_CS				0x0400 // PF10
-
-void set_sci3_cs(void) {
-	if (EEPROM_SCI == EEPSCI3_PJ2)
-		PJ.DR.WORD |= SCI3_CS_PJ2;      // PJ2 (gen I/O) on - looks like PJ2 is connected to EEPROM CS
-	if (EEPROM_SCI == EEPSCI3_PJ3)
-		PJ.DR.WORD |= SCI3_CS_PJ3;      // PJ3 (gen I/O) on - looks like PJ3 is connected to EEPROM CS
-}
-
-void clear_sci3_cs(void) {
-	if (EEPROM_SCI == EEPSCI3_PJ2)
-		PJ.DR.WORD &= ~SCI3_CS_PJ2;     // PJ3 (gen I/O) off - CS off
-	if (EEPROM_SCI == EEPSCI3_PJ3)
-		PJ.DR.WORD &= ~SCI3_CS_PJ3;     // PJ3 (gen I/O) off - CS off
-}
-
-void set_sci4_cs(void) {
-		PF.DR.WORD |= SCI4_CS;			// PF10 (gen I/O) off  (EEPROM CS off)
-}
-
-void clear_sci4_cs(void) {
-		PF.DR.WORD &= ~SCI4_CS;         // PF10 (gen I/O) off  (EEPROM CS off)
-}
-
-bool __attribute__ ((noinline)) EEPROM_check(void) {
-
-    bool pbpin = false;
-
-	if (EEPROM_SCI == EEPSCI4_PF10) {
-		//Toggle PF10 & short delay
-		set_sci4_cs();                              // PF10 (gen I/O) on - looks like PF10 is connected to EEPROM CS
-		delay(2);
-		pbpin = ((PB.DR.WORD & 0x0800) == 0);		// pbpin = 0 if PB11(RxD4) == 1 - maybe the 'dummy bit'
-		clear_sci4_cs();                            // PF10 (gen I/O) off - CS off
-	}
-	else if (EEPROM_SCI == EEPSCI3_PJ2 || EEPROM_SCI == EEPSCI3_PJ3) {
-		//Toggle PJ2 & short delay
-		set_sci3_cs();
-		delay(2);
-		pbpin = ((PB.DR.WORD & 0x0200) == 0);       // pbpin = 0 if PB9(RxD3) == 1 - maybe the 'dummy bit'
-		clear_sci3_cs();							// PJ2/3 (gen I/O) off - CS off
-	}
-
-	return pbpin;
-
-
-
-}
-
-void __attribute__ ((noinline)) EEPROM_init(void) {
-
-	if (EEPROM_SCI == EEPSCI4_PF10) {
-		// prepare for read
-		PFC.PLIR.WORD &= ~0x0200;                          // PL9 (SCK4) not inverted
-		PFC.PBCRH.WORD &= ~0x0030;                          // turn off PB10MD0 and PB10MD1 - set PB10 to general I/O
-		PB.DR.WORD &= ~0x0400;                             // turn off PB10 (general I/O)
-		set_sci4_cs();                              // turn on  PF10 (general I/O) - bring EEPROM CS high
-		PFC.PBCRH.WORD = (PFC.PBCRH.WORD & ~0x0030) | 0x0010; // turn off PB10MD0 and PB10MD1 - set PB10 to general I/O THEN set PB10 to TxD4
-	}
-    else if (EEPROM_SCI == EEPSCI3_PJ2) {
-		// prepare for read
-		PFC.PLIR.WORD &= ~0x0100;                          // PL8 (SCK3) not inverted
-		PFC.PBCRH.WORD &= ~0x0003;                          // turn off PB8MD0 and PB8MD1 - set PB8 to general I/O
-		PB.DR.WORD &= ~0x0100;                             // turn off PB8 (general I/O)
-		set_sci3_cs();
-		PFC.PBCRH.WORD = (PFC.PBCRH.WORD & ~0x0003) | 0x0001; // turn off PB8MD0 and PB8MD1 - set PB8 to general I/O THEN set PB8 to TxD3
-	}
-    else if (EEPROM_SCI == EEPSCI3_PJ3) { // FOR TESTING
-        // prepare for read
-        PFC.PLIR.WORD &= ~0x0100;                          // PL8 (SCK3) not inverted
-        PFC.PBCRH.WORD &= ~0x0003;                          // turn off PB8MD0 and PB8MD1 - set PB8 to general I/O
-        PB.DR.WORD &= ~0x0100;                             // turn off PB8 (general I/O)
-        set_sci3_cs();
-        PFC.PBCRH.WORD = (PFC.PBCRH.WORD & ~0x0003) | 0x0001; // turn off PB8MD0 and PB8MD1 - set PB8 to general I/O THEN set PB8 to TxD3
-    }
-
-	return;
-
-}
-
-void __attribute__ ((noinline)) EEPROM_send_cmd(uint32_t cmd, uint32_t len) {
-
-	uint8_t i, eeprom_cmd[4];
-
-	eeprom_cmd[0] = (uint8_t) ((cmd >> 24) & 0xFF);
-	eeprom_cmd[1] = (uint8_t) ((cmd >> 16) & 0xFF);
-	eeprom_cmd[2] = (uint8_t) ((cmd >> 8) & 0xFF);
-	eeprom_cmd[3] = (uint8_t) (cmd & 0xFF);
-
-	if (EEPROM_SCI == EEPSCI4_PF10) {
-		// TX len bytes - send command, 2 bytes for read, 4 bytes for write
-		SCI4.SCR.BYTE = (SCI4.SCR.BYTE & 0x0B) | 0x20;     // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output THEN TX enabled
-		for (i = 0; i < len; i++) {
-			while ((SCI4.SSR.BYTE & 0x80) == 0) {  };      // wait until TDR does not contain valid TX data (ie) it has gone to TSR
-			SCI4.TDR = eeprom_cmd[i];                      // set TDR
-			SCI4.SSR.BYTE = (SCI4.SSR.BYTE & 0x7F) | 0x78; // clear TDRE and ?? CPU cannot write 1 to the status flags ??
-		}
-		while ((SCI4.SSR.BYTE & 0x04) == 0) {  };          // wait until transmission ended
-		SCI4.SCR.BYTE &= 0x0B;                             // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output
-	}
-	else if (EEPROM_SCI == EEPSCI3_PJ2 || EEPROM_SCI == EEPSCI3_PJ3) {
-		// TX len bytes - send command, 2 bytes for read, 4 bytes for write
-		SCI3.SCR.BYTE = (SCI3.SCR.BYTE & 0x0B) | 0x20;     // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output THEN TX enabled
-		for (i = 0; i < len; i++) {
-			while ((SCI3.SSR.BYTE & 0x80) == 0) {  };      // wait until TDR does not contain valid TX data (ie) it has gone to TSR
-			SCI3.TDR = eeprom_cmd[i];                      // set TDR
-			SCI3.SSR.BYTE = (SCI3.SSR.BYTE & 0x7F) | 0x78; // clear TDRE and ?? CPU cannot write 1 to the status flags ??
-		}
-		while ((SCI3.SSR.BYTE & 0x04) == 0) {  };          // wait until transmission ended
-		SCI3.SCR.BYTE &= 0x0B;                             // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output
-	}
-
-	return;
-
-}
-
-uint16_t __attribute__ ((noinline)) EEPROM_get_rsp(void) {
-
-	uint8_t i, eeprom_rsp[2];
-
-	if (EEPROM_SCI == EEPSCI4_PF10) {
-		// RX 2 bytes
-		PFC.PLIR.WORD |= 0x0200;                           // PL9 (SCK4) inverted
-		SCI4.SCR.BYTE = (SCI4.SCR.BYTE & 0x0B) | 0x30;     // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output THEN TX, RX enabled
-		for (i = 0; i < 2; i++) {
-			SCI4.TDR = 0x00;                               // set TDR
-			SCI4.SSR.BYTE = (SCI4.SSR.BYTE & 0x7F) | 0x78; // clear TDRE and ?? CPU cannot write 1 to the status flags ??
-			while ((SCI4.SSR.BYTE & 0x40) == 0) {  };      // wait until RDR contains valid received data
-			eeprom_rsp[i] = SCI4.RDR;                      // store RDR data
-			SCI4.SSR.BYTE = (SCI4.SSR.BYTE & 0xBF) | 0xB8; // clear RDRF and ?? CPU cannot write 1 to the status flags ??
-		}
-		SCI4.SCR.BYTE &= 0x0B;                             // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output
-		PFC.PLIR.WORD &= ~0x0200;                          // PL9 (SCK4) not inverted
-	}
-	else if (EEPROM_SCI == EEPSCI3_PJ2 || EEPROM_SCI == EEPSCI3_PJ3) {
-		// RX 2 bytes
-		PFC.PLIR.WORD |= 0x0100;                           // PL8 (SCK3) inverted
-		SCI3.SCR.BYTE = (SCI3.SCR.BYTE & 0x0B) | 0x30;     // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output THEN TX, RX enabled
-		for (i = 0; i < 2; i++) {
-			SCI3.TDR = 0x00;                               // set TDR
-			SCI3.SSR.BYTE = (SCI3.SSR.BYTE & 0x7F) | 0x78; // clear TDRE and ?? CPU cannot write 1 to the status flags ??
-			while ((SCI3.SSR.BYTE & 0x40) == 0) {  };      // wait until RDR contains valid received data
-			eeprom_rsp[i] = SCI3.RDR;                      // store RDR data
-			SCI3.SSR.BYTE = (SCI3.SSR.BYTE & 0xBF) | 0xB8; // clear RDRF and ?? CPU cannot write 1 to the status flags ??
-		}
-		SCI3.SCR.BYTE &= 0x0B;                             // TXI, RXI, TX, RX, TEI disabled, internal clock/SCI pin used for sync clock output
-		PFC.PLIR.WORD &= ~0x0100;                          // PL8 (SCK3) not inverted
-	}
-
-	return (uint16_t) ((eeprom_rsp[0] << 8) | eeprom_rsp[1]);
-
-}
-
-uint16_t __attribute__ ((noinline)) EEPROM_TX_2bytes_RX_2bytes(uint32_t cmd) {
-
-	uint16_t rsp;
-
-	EEPROM_init();
-	EEPROM_send_cmd(cmd, 2);
-	rsp = EEPROM_get_rsp();
-
-	if (EEPROM_SCI == EEPSCI4_PF10)
-		clear_sci4_cs();
-	else if (EEPROM_SCI == EEPSCI3_PJ2 || EEPROM_SCI == EEPSCI3_PJ3)
-		clear_sci3_cs();
-
-	return (uint16_t) rsp;
-
-}
-
-void __attribute__ ((noinline)) EEPROM_TX_bytes(uint32_t cmd, uint8_t len) {
-
-	EEPROM_init();
-	EEPROM_send_cmd(cmd, len);
-
-	if (EEPROM_SCI == EEPSCI4_PF10)
-		clear_sci4_cs();
-	else if (EEPROM_SCI == EEPSCI3_PJ2 || EEPROM_SCI == EEPSCI3_PJ3)
-		clear_sci3_cs();
-
-	return;
-
-}
-
-static void __attribute__ ((noinline)) eep_read16_sub(uint8_t addr, uint16_t *dest)
-{
-    uint8_t not_ready_counter;
-    uint32_t cmd;
-
-    not_ready_counter = 0;
-    *dest = 0xFFFF;
-
-    while (not_ready_counter < 0xFE) {
-
-        if (EEPROM_check()) {
-            not_ready_counter++;
-        }
-        else {
-            cmd = (uint32_t) (EEP_START_BIT | EEP_READ | (addr << 16));
-            *dest = EEPROM_TX_2bytes_RX_2bytes(cmd);
-            return;
-        }
-    }
-
-    txbuf[0] = 0x7f;
-    txbuf[1] = SUB_KERNEL_READ_EEPROM;
-    txbuf[2] = ISO_NRC_GR;
-    send_message(txbuf, 3);
-    return;
-}
-
-static uint32_t __attribute__ ((noinline)) eep_write16_sub(uint8_t addr, uint8_t *data, uint8_t len) {
-
-    uint8_t ecur, not_ready_counter;
-    uint32_t cmd;
-
-    not_ready_counter = 0;
-    addr /= 2;	// modify address to fit with eeprom 256*16bit org
-    len &= ~1;	// align to 16bits
-
-    while (not_ready_counter < 0xFE) {
-
-        if(EEPROM_check()) {
-            not_ready_counter++;
-        }
-        else {
-            for (ecur = 0; ecur < (len / 2); ecur++) {
-                cmd = (uint32_t) (EEP_START_BIT | EEP_WRITE_ENABLE);   // perhaps this could be outside the loop
-                EEPROM_TX_bytes(cmd, 2);
-
-                cmd = (uint32_t) (EEP_START_BIT | EEP_WRITE);
-                cmd	|= (uint32_t) (addr << 16);
-                cmd |= (uint32_t) (data[ecur * 2] << 8);
-                cmd |= (uint32_t) (data[(ecur * 2) + 1]);
-                EEPROM_TX_bytes(cmd, 4);
-
-                delay(7000);  // allow time for write (5ms)
-                addr++;
-            }
-
-            cmd = (uint32_t) (EEP_START_BIT | EEP_WRITE_DISABLE);
-            EEPROM_TX_bytes(cmd, 2);
-
-            return 0;
-
-        }
-
-    }
-
-    return 1;
-
-}
-
-#endif /* EEPROM_SUPPORT */
+#include "eeprom_mw.h"
+#endif
 
 #define datablocksize   0x410
 static u8 databuffer[datablocksize];
@@ -371,6 +100,21 @@ static u8 sendbuffer[datablocksize];
 #endif
 static u32 flashaddr = 0;
 static u32 flashbufferindex = 0;
+
+/* erase-block record, see platf.h */
+u32 flash_eb_next = 0;
+u32 flash_erased_start = 0;
+u32 flash_erased_end = 0;
+
+/* refusal: 7F <cmd> <code> */
+static void send_refusal(u8 cmd, u8 code)
+{
+    static u8 rbuf[3];
+    rbuf[0] = 0x7F;
+    rbuf[1] = cmd;
+    rbuf[2] = code;
+    send_message(rbuf, 3);
+}
 
 void send_message(u8 *buf, u32 msglen)
 {
@@ -472,6 +216,8 @@ static void cmd_flash_init(u8 *msg)
         return;
     }
 
+    flash_erased_end = 0;   // flash enable / disable: no erased block on record
+
     //if (msg[4] == SUB_KERNEL_FLASH_DISABLE)
     //    PFC.PDIOR.WORD &= ~0x0100;
     //else if (msg[4] == SUB_KERNEL_FLASH_ENABLE)
@@ -520,6 +266,7 @@ static void cmd_erase_block(u8 *msg)
 
     flashaddr = ((msg[5] << 24) | (msg[6] << 16) | (msg[7] << 8) | msg[8]);
 
+    flash_erased_end = 0;
     rv = platf_flash_eb(flashaddr);
 
     if(rv)
@@ -530,6 +277,9 @@ static void cmd_erase_block(u8 *msg)
         send_message(databuffer, 3);
         return;
     }
+
+    flash_erased_start = flashaddr;     // this block may now be written, and only it
+    flash_erased_end = flash_eb_next;
 
     databuffer[0] = (msg[4] | 0x40);
     send_message(databuffer, 1);
@@ -707,57 +457,62 @@ static void cmd_crc(u8 *msg)
 
 
 #ifdef EEPROM_SUPPORT
-/* dump eeprom command processor, 0xD8 command, called from cmd_loop.
- * args[0,1] : 0x7A and SID
- * ex.: "7A D6 00 10 00 00 00 00" dumps 1MB of ROM@ 0x0
- *
+/* one "7F 07 80" notice per word whose dummy zero was missing */
+static void eep_notice(void)
+{
+    send_refusal(SUB_KERNEL_READ_EEPROM, 0x80);
+}
+
+/*
+ * Read EEPROM, 0x07: payload mode(1) addr(3) len(2).
+ * mode 0 = the wiring the probe found (probed first if needed; none found: 0x80), 2 / 3 / 4 force a wiring (0x30 if this MCU has no such
+ * wiring). addr and len even, len 4..0x400. Reply: ack 47, the notices, then the data as a message of its own (framed BE EF len like every
+ * kernel message, so data starting with 0x7F is not taken for a refusal).
  */
-static void cmd_read_eeprom(u8 *msg) {
-    u32 addr;
-    u32 len;
+static void cmd_read_eeprom(u8 *msg)
+{
+    u32 addr, len;
+    u8 mode, wiring, abits, rv;
     u16 datalen = (msg[2] << 8) | msg[3];
 
-    if(datalen != 7)
-    {
-        databuffer[0] = 0x7F;
-        databuffer[1] = msg[4];
-        databuffer[2] = 0x30;  // general format error
-        send_message(databuffer, 3);
+    if (datalen != 7) {
+        send_refusal(SUB_KERNEL_READ_EEPROM, 0x30);
+        return;
+    }
+    mode = msg[5];
+    addr = (msg[6] << 16) | (msg[7] << 8) | msg[8];
+    len = (msg[9] << 8) | msg[10];
+    if ((addr & 1) || (len & 1) || len < 4 || len > 0x400) {
+        send_refusal(SUB_KERNEL_READ_EEPROM, 0x30);
+        return;
+    }
+    rv = eep_select(mode, &wiring, &abits);
+    if (rv) {
+        send_refusal(SUB_KERNEL_READ_EEPROM, rv);
         return;
     }
 
-    addr = ((msg[6] << 16) | (msg[7] << 8) | msg[8]);
-    len = ((msg[9] << 8) | msg[10]);
-    EEPROM_SCI = msg[5];
-
-    len &= ~1;	/* align to 16bits */
-
-    databuffer[0] = (msg[4] | 0x40);
+    databuffer[0] = SUB_KERNEL_READ_EEPROM | 0x40;
     send_message(databuffer, 1);
-    //can_idle(750);
 
-    addr /= 2;	/* modify address to fit with eeprom 256*16bit org */
-    len &= ~1;	/* align to 16bits */
+    eep_read(wiring, abits, addr, len, databuffer, eep_notice);
+    send_message(databuffer, len);
+}
 
-    uint16_t pbuf[len];
-    uint8_t *pstart;	//start of ISO packet
-    uint16_t *ebuf = &pbuf[0];	//cheat : form an ISO packet with the pos resp code in pbuf[0]
+/*
+ * Probe EEPROM, 0x08: no payload. Reply 48 + the probe record (eeprom_mw.c).
+ */
+static void cmd_probe_eeprom(u8 *msg)
+{
+    u16 datalen = (msg[2] << 8) | msg[3];
 
-    int pktlen;
-    int ecur;
-
-    pstart = (uint8_t *)(pbuf);
-
-    pktlen = len;
-
-    for (ecur = 0; ecur < (pktlen / 2); ecur += 1) {
-        eep_read16_sub((uint8_t) addr + ecur, (uint16_t *)&ebuf[ecur]);
+    if (datalen != 1) {
+        send_refusal(SUB_KERNEL_PROBE_EEPROM, 0x30);
+        return;
     }
-
-    memcpy(databuffer, pstart, pktlen);
-    send_message(databuffer, pktlen);
-
-    return;
+    databuffer[0] = SUB_KERNEL_PROBE_EEPROM | 0x40;
+    eep_probe(&databuffer[1]);
+    send_message(databuffer, 1 + EEP_PROBE_LEN);
 }
 
 #endif /* EEPROM_SUPPORT */
@@ -1218,6 +973,10 @@ static void can_tx8bytes(const u8 *buf)
 
 int can_send_message(u8 *msg, u32 msglen)
 {
+    /* Frames are built in a buffer of their own: callers may pass txbuf as msg (the unrecognised-command refusal, FF C8), and the
+     * header written into a shared buffer used to overwrite the message before it was copied (sent as 07 BE EF 00 03 07 BE EF). */
+    static u8 frame[8];
+    u8 *txbuf = frame;
     u32 len = msglen+4;
 
     if (len < 8)
@@ -1488,6 +1247,9 @@ void cmd_loop(void)
                 cmd_request_ecuid(databuffer);
                 break;
 
+#ifndef EEPROM_SUPPORT
+            /* The EEPROM builds serve only 0x01, 0x07 and 0x08 (the only commands the host's EEPROM read sends; its EEPROM protocols are
+             * read only): without the flash driver, CRC and ROM read the SH7055 EEPROM kernels fit below 0xFFFF8000. The rest answer 0x34. */
             case SUB_KERNEL_CRC: // 0x02 Request CRC32 checksum
                 cmd_crc(databuffer);
                 break;
@@ -1507,13 +1269,17 @@ void cmd_loop(void)
             case SUB_KERNEL_GET_MAX_BLK_SIZE: // 0x06 Get max flashblock size
                 cmd_max_blk_size(databuffer);
                 break;
+#endif
 
 #ifdef EEPROM_SUPPORT
             case SUB_KERNEL_READ_EEPROM: // 0x07 Read EEPROM data
                 cmd_read_eeprom(databuffer);
                 break;
-#endif
 
+            case SUB_KERNEL_PROBE_EEPROM: // 0x08 Find the EEPROM's wiring and size
+                cmd_probe_eeprom(databuffer);
+                break;
+#else
             case SUB_KERNEL_FLASH_ENABLE:
                 cmd_flash_init(databuffer); // 0x20
                 break;
@@ -1538,6 +1304,7 @@ void cmd_loop(void)
                 cmd_erase_block(databuffer);
                 //loadingblocks = true;
                 break;
+#endif
 
             default:
                 databuffer[0] = 0x7F;

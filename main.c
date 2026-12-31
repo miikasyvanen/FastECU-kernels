@@ -24,12 +24,18 @@
 #include "mfg.h"
 #include "platf.h"
 #include "cmd_parser.h"
+#ifdef EEPROM_SUPPORT
+#include "eeprom_mw.h"
+#endif
 
 
 int main(void) {
     // disable interrupts (mask = b'1111)
     set_imask(0x0F);
 
+#ifdef EEPROM_SUPPORT
+	eep_snapshot();	/* the EEPROM pins as the ECU program left them, before init_mfg() changes them */
+#endif
 	init_mfg();
 	init_platf();
 

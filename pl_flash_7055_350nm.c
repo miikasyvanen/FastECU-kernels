@@ -280,6 +280,7 @@ uint32_t platf_flash_eb(u32 addr) {
 
     if (blockno >= BLK_MAX)
         return PFEB_BADBLOCK;
+    flash_eb_next = fblocks[blockno + 1];
     if (!reflash_enabled)
         return 0;
 
@@ -472,6 +473,9 @@ uint32_t platf_flash_wb(uint32_t dest, uint32_t src, uint32_t len)
 
     if (!reflash_enabled)
         return 0;	//pretend success
+
+    if (!FLASH_WB_IN_ERASED(dest, len))
+        return PFWB_OOB;	// outside the block the last erase erased
 
 	while (len) {
 		rv = 0;

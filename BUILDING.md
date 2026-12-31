@@ -23,8 +23,40 @@ Output name: `ssmk_<comms>_<what>[_eeprom|_350|_180].bin`, lower case; TCU build
 
 ## EEPROM builds (`BUILDMEM=EEPROM`)
 
-The flash kernels carry no serial-EEPROM code (about 1.4KB with the shift helper it drags in). `BUILDMEM=EEPROM` adds command 0x07 (read EEPROM) and builds
-`ssmk_<comms>_<what>_eeprom.bin`. `compile.sh` builds six: SH7055 / SH7058 `KLINE`, SH7055 / SH7058 `CAN`, SH7058 `CAN_TP`, SH7058D_EURO4 `CAN_TP`. Not yet tested on hardware.
+`BUILDMEM=EEPROM` builds `ssmk_<comms>_<what>_eeprom.bin` with the serial-EEPROM (93Cxx, Microwire) commands and **only** 0x01 (id), 0x07 and
+0x08: the flash, CRC and ROM-read commands answer `0x34`. FastECU's EEPROM read sends nothing else (its EEPROM protocols are read only),
+and without the flash driver the SH7055 EEPROM kernels fit below 0xFFFF8000. `compile.sh` builds six: SH7055 / SH7058 `KLINE`, SH7055 /
+SH7058 `CAN`, SH7058 `CAN_TP`, SH7058D_EURO4 `CAN_TP`.
+
+The bus code is `eeprom_mw.c`: it bit-bangs the bus on GPIO at about 100 kHz (no SCI), so every bit can be seen, and puts back every
+pin, SCI and port control register bit it touched as the ECU program left them (`eep_snapshot()` in `main()` before `init_mfg()`).
+
+- **0x08 probe** (no payload): tries the wirings in turn, SCI3 pins + PJ2 (mode 2), SCI3 pins + PJ3 (3), SCI4 pins + PF10 (4); the SH7055
+  has only mode 4. The first that answers wins. The address width is the number of address bits clocked before the chip's dummy zero
+  (DO is driven high briefly before each bit); a second READ must repeat it. Reply `48` + format 1, chosen mode (0 none), address bits,
+  stock pin-setup flags, one 10-byte record per wiring (mode, chip-select entry state | setup flags << 4, address bits, flags: bit 0
+  dummy zero seen, bit 1 both reads equal, bit 2 DO low too early, bit 3 not tried; DO trace, first and second read), then 16 bytes of the
+  registers kept at start.
+- **0x07 read**, payload `mode(1) addr(3) len(2)`: mode 0 = the wiring the probe found (probed first if needed; none: `0x80`), 2 / 3 / 4
+  force a wiring (one this MCU lacks, or an unknown mode: `0x30`). `addr` and `len` even, `len` 4..0x400. Reply: ack `47`, one
+  `7F 07 80` per word whose dummy zero was missing, then the data as a message of its own (x16 parts word by word, high byte first; the
+  address wraps at the chip's size).
+
+Host test (model 93C46..93C86 chip on each wiring, register restore): `tests/run_eeprom_mw.sh`.
+
+## Commit only inside the block just erased (flash builds)
+
+A successful erase (0x25) records that erase block; a refused erase, flash enable (0x20) and flash disable (0x21) clear it. A real commit
+(0x24 with flash enabled) must lie wholly inside the recorded block, else it is refused with `0x88` (`PFWB_OOB`) and nothing is
+programmed; the drivers' own range / alignment / length checks come first, so their codes are unchanged. Validate (0x23) and 0x24 with
+flash disabled (test write) never program and are not checked. A write request damaged on the wire (two address bytes swapped still
+passes the K-line 8-bit sum) can no longer program a block that was not just erased.
+
+## Replies
+
+Every reply goes through `send_message()`, framed `BE EF len16 payload` (K-line: plus the 8-bit sum), refusals (`7F cmd code`) included.
+The CAN sender builds its frames in a buffer of its own: callers that pass `txbuf` as the message (the unrecognised-command refusal, the
+`FF C8` exit) used to have their message overwritten by the frame header before it was copied.
 
 ## SH7055 flash driver (`MCU_REV`)
 

@@ -129,7 +129,7 @@ ASFLAGS = $(CPU) $(DBGFLAGS) -nostartfiles -Wa,-amhls=$(<:.s=.lst) $(E_ASFLAGS)
 
 ASRC = start_ssm.s
 
-SRC = cmd_parser.c eep_funcs.c main.c crc.c mfg_ssm.c wdt.c minimem.c
+SRC = cmd_parser.c eep_funcs.c main.c crc.c mfg_ssm.c wdt.c minimem.c eeprom_mw.c
 
 ifeq ($(BUILDPROTOCOL), npk)
     ifeq ($(BUILDWHAT), SH7051)
